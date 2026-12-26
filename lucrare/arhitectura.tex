@@ -1,0 +1,34 @@
+\begin{tikzpicture}[font=\footnotesize,>=latex,
+  c/.style={draw=#1!80!black,fill=#1!14,rounded corners=2pt,minimum height=9mm,align=center,inner sep=3pt},
+  s/.style={->,draw=black!65,line width=.6pt}]
+\definecolor{al}{HTML}{257DE0}\definecolor{po}{HTML}{F47230}\definecolor{tu}{HTML}{00B894}\definecolor{vi}{HTML}{6A4CE2}
+% fluxul rețelei
+\node[c=gray] (in) {Imagine\\$p\times p\times 3$};
+\node[c=tu,right=5mm of in] (au) {Augmentare\\(antrenare)};
+\node[c=al,right=5mm of au] (b0) {Bloc 0\\$w$ filtre};
+\node[c=al,right=5mm of b0] (b1) {Bloc 1\\$2w$ filtre};
+\node[right=4mm of b1] (pt) {$\cdots$};
+\node[c=al,right=4mm of pt] (bn) {Bloc $B{-}1$\\$2^{B-1}w$ filtre};
+\node[c=po,right=5mm of bn] (ga) {Mediere\\globală};
+\node[c=po,right=5mm of ga] (so) {Softmax\\8 clase};
+\foreach \a/\b in {in/au,au/b0,b0/b1,b1/pt,pt/bn,bn/ga,ga/so} \draw[s] (\a)--(\b);
+% (a) blocul simplu
+\node[below=9mm of in.south west,anchor=west,font=\footnotesize\bfseries] (ta) {(a) Bloc simplu};
+\node[c=al,below=3mm of ta.south west,anchor=north west] (a1) {Conv $3{\times}3$\\BN, ReLU};
+\node[c=al,right=4mm of a1] (a2) {Conv $3{\times}3$\\BN, ReLU};
+\node[c=gray,right=4mm of a2] (a3) {MaxPool\\$2{\times}2$};
+\draw[s] (a1)--(a2); \draw[s] (a2)--(a3);
+% (b) unitatea reziduală SE
+\node[c=al,right=14mm of a3] (r1) {Conv $3{\times}3$\\BN, ReLU};
+\node[font=\footnotesize\bfseries,anchor=west] at (r1.west|-ta) {(b) Unitate reziduală SE};
+\node[c=al,right=4mm of r1] (r2) {Conv $3{\times}3$\\BN};
+\node[c=vi,right=6mm of r2] (r3) {Mediere globală\\Dense, Dense $\sigma$};
+\node[draw,circle,inner sep=1pt,right=5mm of r3] (mu) {$\times$};
+\node[draw,circle,inner sep=1pt,right=5mm of mu] (pl) {$+$};
+\node[c=gray,right=4mm of pl] (re) {ReLU};
+\foreach \a/\b in {r1/r2,r2/r3,r3/mu,mu/pl,pl/re} \draw[s] (\a)--(\b);
+\coordinate (k) at ($(r2.east)!.5!(r3.west)$);
+\draw[s] (k) -- ++(0,-7mm) -| (mu);
+\coordinate (i) at ($(r1.west)+(-4mm,0)$);
+\draw[s] (i)--(r1); \draw[s] ($(i)+(0mm,0)$) -- ++(0,-10mm) -| (pl);
+\end{tikzpicture}

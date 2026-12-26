@@ -1,0 +1,273 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\usepackage[romanian]{babel}
+\usepackage{icomma,amsmath,graphicx,booktabs,url}
+\usepackage{placeins}
+\usepackage{tikz}
+\usetikzlibrary{positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{generat/}}
+% \input obișnuit nu poate fi urmat de \midrule sau \bottomrule în interiorul unui tabel
+\makeatletter\newcommand{\randuri}[1]{\@@input generat/#1.tex }\makeatother
+\hyphenation{BloodMNIST MedMNIST MobileNetV}
+\addto\captionsromanian{\renewcommand{\tablename}{Tabelul}}
+\begin{document}
+
+\title{Clasificarea celulelor din sângele periferic cu rețele neuronale convoluționale compacte}
+\author{\IEEEauthorblockN{Masterand: ing. Cristi Miloiu}\IEEEauthorblockA{Coordonator: dr. ing. Radu Dogaru}}
+\maketitle
+
+\begin{abstract}
+Lucrarea studiază recunoașterea a opt tipuri de celule din sângele periferic, pe setul public BloodMNIST, cu rețele convoluționale compacte antrenate de la zero. Am variat sistematic lățimea și adâncimea rețelei, apoi am adăugat unități reziduale cu atenție pe canale (SE) și o rezoluție de intrare mai mare. Reperele sunt un clasificator SVM cu trăsături HOG și de culoare și rețeaua MobileNetV2 preantrenată. Arhitectura aleasă pe setul de validare, cu 713 mii de parametri și imagini de $64\times64$ pixeli, atinge pe test o acuratețe de $97,75\pm0,18\%$, față de 90,56\% pentru SVM și $93,34\pm0,91\%$ pentru MobileNetV2 ajustată. La $28\times28$ pixeli, varianta SE cu 177 mii de parametri egalează o rețea simplă de 6,5 ori mai mare. Arătăm și că augmentarea prin rotații cu unghi arbitrar poate reduce acuratețea la rezoluție mică, cel mai probabil deoarece interpolarea creează o diferență între imaginile de antrenare și cele de test.
+\end{abstract}
+
+\section{Introducere}
+Analiza morfologică a celulelor din sângele periferic este punctul de plecare în diagnosticul a peste 80\% dintre bolile hematologice, dar deosebirea vizuală a tipurilor de celule cere experiență \cite{acevedo2019}. Clasificarea automată a imaginilor de microscopie poate sprijini această etapă.
+
+Acevedo et al. \cite{acevedo2019} au folosit rețelele VGG-16 și Inception-v3 pentru opt grupe de celule. Cu rețelele folosite ca extractoare de trăsături, urmate de un clasificator SVM, au obținut acurateți de 86\% și 90\%, iar prin ajustare fină (\emph{fine-tuning}) 96\% și 95\%. Imaginile au fost publicate ulterior ca set de date deschis \cite{acevedo2020} și incluse, la rezoluție redusă, în colecția MedMNIST~v2 sub numele BloodMNIST \cite{medmnist,webmedmnist}. Pe BloodMNIST, autorii colecției raportează acurateți între 87,8\% (auto-sklearn) și 96,6\% (Google AutoML Vision), cu 95,8\% pentru ResNet-18 la rezoluția de $28\times28$ pixeli.
+
+Modelele de mai sus au fost concepute pentru imagini mari și sarcini generale. Lucrarea de față urmează direcția rețelelor compacte, antrenate de la zero, cum este NL-CNN \cite{nlcnn}, și are trei obiective:
+\begin{itemize}
+\item determinarea unei arhitecturi convoluționale antrenate de la zero, potrivite pentru imagini de $28\times28$ pixeli, prin varierea sistematică a lățimii și a adâncimii;
+\item compararea ei cu o metodă clasică (trăsături HOG și SVM) și cu transferul de învățare din ImageNet (MobileNetV2);
+\item analiza raportului dintre acuratețe și costul computațional (parametri, operații, latență).
+\end{itemize}
+
+\section{Baza de date}
+BloodMNIST conține 17\,092 de imagini color ale unor celule normale individuale, provenite de la persoane fără infecții și fără boli hematologice sau oncologice. Imaginile originale, de $360\times363$ pixeli, au fost decupate central la $200\times200$ și redimensionate la $28\times28$ pixeli \cite{medmnist}. Am păstrat împărțirea oficială în seturi de antrenare, validare și test (raport 7:1:2), pentru ca rezultatele să fie comparabile cu cele publicate. Tabelul~\ref{tab:date} arată distribuția claselor, iar Fig.~\ref{fig:exemple} câte un exemplu.
+
+\begin{table}[t]
+\caption{Distribuția imaginilor pe clase}\label{tab:date}
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Clasa & Antrenare & Validare & Test & Total\\
+\midrule
+\randuri{tabel_date}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=.74\columnwidth]{exemple}
+\caption{Câte o imagine din fiecare clasă ($28\times28$ pixeli).}\label{fig:exemple}
+\end{figure}
+
+Clasele sunt moderat dezechilibrate: cea mai numeroasă (neutrofil) are de 2,7 ori mai multe imagini de antrenare decât cea mai rară (limfocit). De aceea raportăm, pe lângă acuratețe, și scorul F1 mediat pe clase (macro-F1). La verificarea datelor am găsit 5 imagini de test identice, pixel cu pixel, cu imagini din setul de antrenare; una dintre ele are acolo altă etichetă. Ele reprezintă 0,15\% din setul de test și le-am păstrat, pentru comparabilitate. Alte 3 imagini de validare apar și în setul de antrenare, iar o imagine de test apare și în cel de validare.
+
+\section{Metode}
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{\input{arhitectura}}
+\caption{Arhitectura propusă. Fiecare bloc este fie (a) simplu, fie format din două unități (b) reziduale cu atenție SE, urmate de MaxPool.}\label{fig:arhitectura}
+\end{figure*}
+
+\subsection{Extragerea trăsăturilor și clasificatorul clasic}
+Ca reper am folosit un flux clasic, cu trăsături proiectate manual: histograme de gradienți orientați (HOG) \cite{hog,webhog} calculate pe luminanță, cu 9 orientări, celule de $7\times7$ pixeli și blocuri de $2\times2$ celule, la care se adaugă o histogramă de culoare cu 16 intervale pe canal. Vectorul rezultat are 372 de componente. După standardizare, el este clasificat cu un SVM \cite{websvm} cu nucleu gaussian. Constanta $C\in\{1; 10; 100\}$ este aleasă pe setul de validare. La celelalte modele, extragerea trăsăturilor este învățată odată cu clasificatorul.
+
+\subsection{Rețeaua convoluțională propusă}
+Arhitectura (Fig.~\ref{fig:arhitectura}) este formată din $B$ blocuri. Blocul $k=0, \dots, B-1$ conține două straturi convoluționale $3\times3$ cu $w\cdot2^k$ filtre, fiecare urmat de normalizare pe lot \cite{batchnorm} și ReLU, apoi o reducere $2\times2$ prin maxim. După ultimul bloc urmează medierea globală a hărților de trăsături \cite{nin}, care evită straturile dense mari, și un strat softmax cu 8 ieșiri. Structura este astfel controlată de doi parametri, lățimea $w\in\{8; 16; 32; 64\}$ și adâncimea $B\in\{2; 3\}$, adică 8 arhitecturi.
+
+Celulele nu au o orientare preferențială. În antrenare am aplicat deci, cu straturile de augmentare din Keras \cite{webaug}, răsturnări orizontale și verticale și rotații cu unghi aleator în intervalul $[-180^\circ; 180^\circ]$ (Fig.~\ref{fig:augmentare}). Efectul acestei alegeri este verificat în studiul de ablație.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{augmentare}
+\caption{O imagine originală și cinci variante augmentate.}\label{fig:augmentare}
+\end{figure}
+
+\subsection{Extensii: atenție pe canale și rezoluție mai mare}
+Pornind de la structura de mai sus, am testat două extensii. Prima înlocuiește fiecare convoluție cu o unitate reziduală cu două convoluții \cite{resnet} cu recalibrarea canalelor (\emph{squeeze-and-excitation}, SE) \cite{senet}, prezentată în Fig.~\ref{fig:arhitectura}(b). Când numărul de filtre se schimbă, ramura directă trece printr-o convoluție $1\times1$. A doua folosește varianta oficială BloodMNIST la $64\times64$ pixeli \cite{webzenodo}, cu aceleași imagini și aceeași împărțire, și adaugă un bloc ($B=4$). Pentru $w=16$, cele două extensii formează un experiment $2\times2$ (arhitectură $\times$ rezoluție).
+
+La aceste modele am evaluat și augmentarea la testare (TTA), adică media predicțiilor pe cele 8 simetrii ale pătratului, precum și ansamblul celor trei rulări.
+
+\subsection{Transferul de învățare}
+MobileNetV2 \cite{mobilenetv2,webmobilenet}, preantrenată pe ImageNet, primește imaginile redimensionate la $96\times96$ pixeli. Am evaluat două variante: \emph{înghețată}, în care se antrenează doar stratul softmax (5 epoci, rata de învățare $10^{-3}$), și \emph{ajustată}, în care urmează 10 epoci de antrenare a întregii rețele, cu rata $10^{-4}$.
+
+\subsection{Protocolul experimental}
+Rețelele proprii sunt antrenate 30 de epoci cu Adam \cite{adam}, cu rata inițială $10^{-3}$, descreștere cosinusoidală și loturi de 128 de imagini. Se păstrează ponderile epocii cu cea mai mare acuratețe pe validare. Fiecare configurație neuronală este antrenată de trei ori, cu semințe aleatoare diferite, și raportăm media și abaterea standard de selecție. \emph{Toate deciziile de proiectare se iau pe setul de validare}, iar setul de test servește numai la raportare.
+
+Implementarea folosește Keras cu TensorFlow, scikit-learn și scikit-image, pe un calculator portabil cu procesor Apple M5 Pro, fără accelerare GPU. Codul nu depinde de o platformă anume, iar instrumentele folosite sunt descrise în anexă. Costul este exprimat prin numărul de parametri, numărul de operații de înmulțire-acumulare (MAC) și latența mediană a predicției pentru o singură imagine, pe procesor, din 200 de repetări.
+
+\begin{table*}[t]
+\caption{Rezultatele rețelelor proprii și ale metodelor de referință (medie $\pm$ abatere standard)}\label{tab:grila}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Model & Validare (\%) & Test (\%) & Macro-F1 (\%) & Param. (mii) & MAC (mil.) & Latență (ms)\\
+\midrule
+\randuri{tabel_grila}
+\midrule
+\randuri{tabel_repere}
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Rezultate experimentale}
+\subsection{Alegerea lățimii și a adâncimii}
+Tabelul~\ref{tab:grila} prezintă cele 8 arhitecturi, iar Fig.~\ref{fig:cost} raportul dintre acuratețe și cost. Acuratețea crește atât cu lățimea, cât și cu adâncimea, dar al treilea bloc este mult mai eficient. La fiecare lățime, el aduce între 2,2 și 5,2 puncte procentuale pe test. Rețeaua cu $w=16$ și $B=3$ (73 mii de parametri) depășește cu 1,5 puncte rețeaua cu $w=64$ și $B=2$, deși are de 3,6 ori mai puțini parametri și de aproape 10 ori mai puține operații. O explicație plauzibilă este câmpul receptiv mai mare al rețelei adânci, care cuprinde o parte mai mare din celulă.
+
+Dintre rețelele simple la $28\times28$ pixeli, cea mai bună pe validare este $w=64$, $B=3$, cu $95,38\pm0,30\%$ pe test. Câștigul față de $w=32$ este însă de numai 0,8 puncte, pentru de patru ori mai mulți parametri.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=.9\columnwidth]{cost}
+\caption{Acuratețea pe test în funcție de costul computațional. Barele arată abaterea standard.}\label{fig:cost}
+\end{figure}
+
+\subsection{Comparația cu metodele de referință}
+Metoda clasică HOG + SVM atinge 90,56\%, peste cea mai mică rețea ($w=8$, $B=2$), dar sub toate celelalte rețele proprii. MobileNetV2 înghețată obține doar 79,19\%: trăsăturile învățate pe fotografii naturale nu se potrivesc direct cu imagini de microscopie mărite de la $28\times28$ pixeli. Ajustarea întregii rețele ridică acuratețea la 93,34\%, cu 1,0 puncte sub rețeaua proprie cu $w=16$ și $B=3$, care are de 31 de ori mai puțini parametri. Diferența este comparabilă cu variația dintre rulări și este valabilă pentru cele 10 epoci de ajustare folosite aici; o ajustare mai lungă ar putea să o reducă.
+
+Față de rezultatele publicate la $28\times28$ pixeli \cite{medmnist}, rețeaua cu $w=64$ și $B=3$ este puțin sub ResNet-18 (95,8\%) și sub Google AutoML Vision (96,6\%).
+
+
+\begin{table}[t]
+\caption{Studiu de ablație pentru $w=32$, $B=3$}\label{tab:ablatie}
+\centering\scriptsize\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+Variantă & Validare (\%) & Test (\%) & Param. (mii) & MAC (mil.)\\
+\midrule
+\randuri{tabel_ablatie}
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[!t]
+\caption{Acuratețea pe test (\%) pe imagini originale și rotite (o rulare)}\label{tab:rotite}
+\centering\footnotesize
+\begin{tabular}{lrr}
+\toprule
+Model & Originale & Rotite\\
+\midrule
+\randuri{tabel_rotite}
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table*}[t]
+\caption{Efectul atenției SE și al rezoluției ($w=16$)}\label{tab:extensii}
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Model & Validare (\%) & Test (\%) & Test, TTA (\%) & Ansamblu, TTA (\%) & Param. (mii) & MAC (mil.) & Latență (ms)\\
+\midrule
+\randuri{tabel_extensii}
+\bottomrule
+\end{tabular}
+\end{table*}
+\subsection{Studiu de ablație și cantitatea de date}
+Tabelul~\ref{tab:ablatie} arată efectul schimbării câte unui singur element. Normalizarea pe lot este cea mai importantă: fără ea, acuratețea pe test scade cu 3 puncte. Dropout-ul \cite{dropout} nu aduce o diferență mai mare decât variația dintre rulări. Convoluțiile separabile reduc parametrii de 7,7 ori, cu o pierdere de 1,5 puncte.
+
+Rezultatul neașteptat este că rețeaua antrenată \emph{fără} augmentare este mai bună, cu 1,3 puncte pe test. Pentru a găsi cauza, am evaluat modelele și pe imagini de test rotite aleator, la fel ca în antrenare (Tabelul~\ref{tab:rotite}). Toate modelele antrenate cu augmentare sunt \emph{mai bune} pe imaginile rotite decât pe cele originale. Rotația cu unghi arbitrar interpolează pixelii și estompează imaginea, deci rețeaua învață pe imagini ușor diferite de cele de la testare. La $28\times28$ pixeli, acest dezavantaj pare să depășească câștigul adus de diversitatea datelor. Răsturnările și rotațiile cu multipli de $90^\circ$ nu interpolează și ar evita problema.
+
+
+Fig.~\ref{fig:dateputine} arată influența cantității de date, la același număr de pași de antrenare. Cu numai 10\% din imagini (circa 1200), rețeaua atinge $93,56\pm0,43\%$. Peste 25\% nu mai apare o creștere: valorile sunt între 94,5\% și 95,2\%, iar cu toate datele rezultatul nu este mai bun decât cu jumătate. În această configurație, deci, performanța este limitată de altceva decât de numărul de imagini, probabil și de diferența de distribuție descrisă mai sus.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=.88\columnwidth]{date_putine}
+\caption{Acuratețea pe test în funcție de cantitatea de date de antrenare ($w=32$, $B=3$).}\label{fig:dateputine}
+\end{figure}
+
+\subsection{Atenție pe canale și rezoluție}
+Tabelul~\ref{tab:extensii} prezintă experimentul $2\times2$. La $28\times28$ pixeli, unitățile SE aduc 1,1 puncte pe test. Modelul rezultat, cu 177 mii de parametri, are aceeași acuratețe ca rețeaua simplă cu $w=64$ și $B=3$ (95,44\% față de 95,38\%), cu de 6,5 ori mai puțini parametri. Trecerea la $64\times64$ pixeli aduce 2,6 puncte pentru rețeaua simplă și 2,3 puncte pentru varianta SE. Cele două extensii se completează, iar combinația lor este cea mai bună pe validare, $98,17\pm0,07\%$, și devine modelul ales.
+
+Două observații limitează interpretarea. Unitatea SE are și mai multe convoluții, deci câștigul nu se datorează neapărat numai atenției. De asemenea, varianta la $64\times64$ are un bloc în plus.
+
+TTA ajută la $28\times28$ (0,7 puncte pe test), dar pentru modelul ales acuratețea pe validare rămâne neschimbată (98,17\%), deci costul de 8 ori mai mare nu se justifică. Ansamblul celor trei rulări, cu TTA, atinge 98,13\% pe test, la un cost de 24 de ori mai mare.
+
+
+\subsection{Analiza modelului ales}
+Modelul ales (SE, $64\times64$, $w=16$, $B=4$) obține pe test $97,75\pm0,18\%$ și o arie sub curba ROC de 0,999. Valoarea este peste toate cele raportate în \cite{medmnist}, inclusiv ResNet-18 la $224\times224$ pixeli (96,3\%), dar rezoluțiile de intrare diferă, deci comparația este orientativă. Predicția durează 1,9~ms pe imagine, mai puțin decât la MobileNetV2, deși numărul de operații este de 2,4 ori mai mare. Numărul de operații nu prezice deci singur viteza.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\columnwidth]{curbe}
+\caption{Evoluția antrenării modelului ales.}\label{fig:curbe}
+\end{figure}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=.82\columnwidth]{confuzie}
+\caption{Matricea de confuzie pe test a modelului ales (o rulare).}\label{fig:confuzie}
+\end{figure}
+Curbele din Fig.~\ref{fig:curbe} arată o validare instabilă la început, care se stabilizează pe măsură ce rata de învățare scade. În matricea de confuzie (Fig.~\ref{fig:confuzie}), 30 dintre cele 71 de erori sunt monocite clasificate drept granulocite imature. Monocitul este clasa cu cea mai mică sensibilitate, 88,4\%; toate celelalte depășesc 96\%.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\columnwidth]{gradcam}
+\caption{Hărți Grad-CAM pentru câte o imagine de test clasificată corect din fiecare clasă.}\label{fig:gradcam}
+\end{figure}
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=.7\columnwidth]{tsne}
+\caption{Proiecția t-SNE a trăsăturilor învățate, pe setul de test. În fiecare panou este evidențiată o clasă.}\label{fig:tsne}
+\end{figure}
+Hărțile Grad-CAM \cite{gradcam,webgradcam} din Fig.~\ref{fig:gradcam} arată că, în exemplele alese, activarea se concentrează pe celulă, nu pe eritrocitele din fundal. În proiecția t-SNE \cite{tsne} a trăsăturilor învățate (Fig.~\ref{fig:tsne}), cele opt clase formează grupuri distincte. Grupul granulocitelor imature se continuă cu cel al neutrofilelor, în acord cu cele 20 de confuzii dintre aceste două clase din Fig.~\ref{fig:confuzie}.
+
+
+\section{Concluzii}
+Am comparat 17 modele neuronale și un reper clasic pentru recunoașterea a opt tipuri de celule din sânge. Concluzii:
+\begin{itemize}
+\item Arhitectura optimă dintre cele testate este rețeaua reziduală cu atenție SE, cu $w=16$ și $B=4$, la $64\times64$ pixeli: $97,75\pm0,18\%$ pe test, cu 713 mii de parametri și 1,9~ms pe imagine.
+\item La buget mic, adâncimea este mai utilă decât lățimea. Dacă resursele sunt foarte limitate, rețeaua cu $w=16$ și $B=3$ oferă 94,34\% cu numai 73 mii de parametri.
+\item Rețelele antrenate de la zero cu trei blocuri și $w\ge16$ au depășit metoda HOG + SVM și, în medie, MobileNetV2 ajustată. Cele cu două blocuri au rămas sub MobileNetV2.
+\item Augmentarea trebuie verificată, nu presupusă utilă. La $28\times28$ pixeli, rețeaua antrenată fără augmentare a fost cu 1,3 puncte mai bună, cel mai probabil din cauza interpolării din rotații.
+\end{itemize}
+
+Studiul are și limite. Imaginile provin dintr-o singură sursă și de la persoane sănătoase, deci rezultatele nu pot fi extinse direct la uz clinic. Fiecare configurație are numai trei rulări, iar diferențele sub 0,5 puncte nu sunt concludente. Efectul eliminării augmentării a fost măsurat numai la $28\times28$ pixeli. Pasul următor este antrenarea modelului ales numai cu răsturnări și rotații de $90^\circ$, care nu interpolează imaginea.
+
+\appendices
+\section{Instrumente software}
+Experimentele au rulat pe macOS, cu Python 3.12 și pachetele din Tabelul~\ref{tab:soft}. Arhiva lucrării conține:
+\begin{itemize}
+\item \texttt{cod/experimente.py}: încărcarea datelor (descărcate automat de pe Zenodo \cite{webzenodo}, cu verificare MD5), modelele, antrenarea și indicatorii;
+\item \texttt{cod/figuri.py}: figurile, tabelele, latența, testul pe imagini rotite și verificarea imaginilor duplicate;
+\item \texttt{cod/rezultate/}: indicatorii și predicțiile celor 61 de rulări, plus modelul ales;
+\item \texttt{cod/README.md} și \texttt{cod/requirements.txt}: pașii de reproducere și versiunile pachetelor.
+\end{itemize}
+Exemplu de rulare (configurație, sămânță): \texttt{python experimente.py se64\_w16\_b4 0}.
+
+\begin{table}[h]
+\caption{Pachete software utilizate}\label{tab:soft}
+\centering\footnotesize
+\begin{tabular}{lll}
+\toprule
+Pachet & Versiune & Rol\\
+\midrule
+TensorFlow & 2.22.1 & execuția rețelelor\\
+Keras & 3.16.0 & definirea și antrenarea modelelor\\
+NumPy & 2.5.5 & prelucrarea datelor\\
+scikit-learn & 1.10.0 & SVM, indicatori, t-SNE\\
+scikit-image & 0.26.0 & trăsături HOG\\
+Matplotlib & 3.11.2 & figuri\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+\begin{thebibliography}{99}
+\bibitem{acevedo2019} A.~Acevedo, S.~Alférez, A.~Merino, L.~Puigví și J.~Rodellar, „Recognition of peripheral blood cell images using convolutional neural networks”, \emph{Computer Methods and Programs in Biomedicine}, vol.~180, art. 105020, 2019, doi: 10.1016/j.cmpb.2019.105020.
+\bibitem{acevedo2020} A.~Acevedo, A.~Merino, S.~Alférez, Á.~Molina, L.~Boldú și J.~Rodellar, „A dataset of microscopic peripheral blood cell images for development of automatic recognition systems”, \emph{Data in Brief}, vol.~30, art. 105474, 2020, doi: 10.1016/j.dib.2020.105474.
+\bibitem{medmnist} J.~Yang et al., „MedMNIST v2 -- A large-scale lightweight benchmark for 2D and 3D biomedical image classification”, \emph{Scientific Data}, vol.~10, nr.~1, art. 41, 2023, doi: 10.1038/s41597-022-01721-8.
+\bibitem{webmedmnist} MedMNIST, „pagina oficială a colecției”, accesat 26.12.2026. \url{https://medmnist.com/}
+\bibitem{nlcnn} R.~Dogaru și I.~Dogaru, „NL-CNN: A resources-constrained deep learning model based on nonlinear convolution”, arXiv:2102.00227, 2021.
+\bibitem{hog} N.~Dalal și B.~Triggs, „Histograms of oriented gradients for human detection”, în \emph{Proc. IEEE CVPR}, vol.~1, 2005, pp.~886--893, doi: 10.1109/CVPR.2005.177.
+\bibitem{webhog} scikit-image, „Histogram of Oriented Gradients”, accesat 26.12.2026. \url{https://scikit-image.org/docs/stable/auto_examples/features_detection/plot_hog.html}
+\bibitem{websvm} scikit-learn, „Support Vector Machines”, accesat 26.12.2026. \url{https://scikit-learn.org/stable/modules/svm.html}
+\bibitem{batchnorm} S.~Ioffe și C.~Szegedy, „Batch normalization: Accelerating deep network training by reducing internal covariate shift”, arXiv:1502.03167, 2015.
+\bibitem{nin} M.~Lin, Q.~Chen și S.~Yan, „Network in network”, arXiv:1312.4400, 2013.
+\bibitem{webaug} TensorFlow, „Data augmentation”, accesat 26.12.2026. \url{https://www.tensorflow.org/tutorials/images/data_augmentation}
+\bibitem{resnet} K.~He, X.~Zhang, S.~Ren și J.~Sun, „Deep residual learning for image recognition”, în \emph{Proc. IEEE CVPR}, 2016, pp.~770--778, doi: 10.1109/CVPR.2016.90.
+\bibitem{senet} J.~Hu, L.~Shen și G.~Sun, „Squeeze-and-excitation networks”, în \emph{Proc. IEEE/CVF CVPR}, 2018, pp.~7132--7141, doi: 10.1109/CVPR.2018.00745.
+\bibitem{webzenodo} Zenodo, „MedMNIST+, seturile de date la 28, 64, 128 și 224 pixeli”, accesat 26.12.2026. \url{https://zenodo.org/records/10519652}
+\bibitem{mobilenetv2} M.~Sandler, A.~Howard, M.~Zhu, A.~Zhmoginov și L.-C.~Chen, „MobileNetV2: Inverted residuals and linear bottlenecks”, în \emph{Proc. IEEE/CVF CVPR}, 2018, pp.~4510--4520, doi: 10.1109/CVPR.2018.00474.
+\bibitem{webmobilenet} Keras, „MobileNet, MobileNetV2, and MobileNetV3”, accesat 26.12.2026. \url{https://keras.io/api/applications/mobilenet/}
+\bibitem{adam} D.~P.~Kingma și J.~Ba, „Adam: A method for stochastic optimization”, arXiv:1412.6980, 2014.
+\bibitem{dropout} N.~Srivastava, G.~Hinton, A.~Krizhevsky, I.~Sutskever și R.~Salakhutdinov, „Dropout: A simple way to prevent neural networks from overfitting”, \emph{Journal of Machine Learning Research}, vol.~15, nr.~56, pp.~1929--1958, 2014.
+\bibitem{gradcam} R.~R.~Selvaraju et al., „Grad-CAM: Visual explanations from deep networks via gradient-based localization”, în \emph{Proc. IEEE ICCV}, 2017, pp.~618--626, doi: 10.1109/ICCV.2017.74.
+\bibitem{webgradcam} Keras, „Grad-CAM class activation visualization”, accesat 26.12.2026. \url{https://keras.io/examples/vision/grad_cam/}
+\bibitem{tsne} L.~van der Maaten și G.~Hinton, „Visualizing data using t-SNE”, \emph{Journal of Machine Learning Research}, vol.~9, pp.~2579--2605, 2008.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,6 @@
+tensorflow==2.22.1
+keras==3.16.0
+numpy==2.5.5
+scikit-learn==1.10.0
+scikit-image==0.26.0
+matplotlib==3.11.2

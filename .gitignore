@@ -1,0 +1,5 @@
+__pycache__/
+# modelele se regenerează cu experimente.py; arhiva păstrează numai modelul ales
+cod/rezultate/*.keras
+!cod/rezultate/se64_w16_b4.keras
+tema_na_miloiu.zip
